@@ -16,6 +16,7 @@ pub mod code {
     pub const CALL_NOT_IMPLEMENTED: u32 = 120;
     pub const PIPE_CONNECTED: u32 = 535;
     pub const DEPENDENT_SERVICES_RUNNING: u32 = 1051;
+    pub const INVALID_SERVICE_CONTROL: u32 = 1052;
     pub const SERVICE_ALREADY_RUNNING: u32 = 1056;
     pub const SERVICE_DOES_NOT_EXIST: u32 = 1060;
     pub const SERVICE_CANNOT_ACCEPT_CTRL: u32 = 1061;
@@ -221,6 +222,14 @@ pub fn timestamp() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_refusal_of_windows_asks_for_elevation() {
+        assert!(Error::win32(code::ACCESS_DENIED, "Failed to open the service.").denied);
+        assert!(!Error::win32(code::SERVICE_DOES_NOT_EXIST, "Failed to open the service.").denied);
+        // the same number as the exit code of a service says nothing about the rights of this process
+        assert!(!Error::new(code::ACCESS_DENIED as i32, "Failed to start the service.").denied);
+    }
 
     #[test]
     fn quoting() {

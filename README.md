@@ -165,6 +165,11 @@ cargo build --release
 The executable is `target\release\winsv.exe`. Any Rust toolchain for Windows works; `windows-sys` is kept at 0.59
 so that the GNU toolchain (`stable-x86_64-pc-windows-gnu`, no Visual Studio needed) can link it.
 
+GitHub builds it as well (`.github/workflows/ci.yml`): every push to `main` is tested and its `winsv.exe` can be
+downloaded from the run page, under Artifacts. Pushing a tag named after the version in `Cargo.toml` (`v0.1.0`)
+publishes the executable and its SHA-256 as a release. The tests there use the `main` branch of
+[win-sv](https://github.com/vision10/node-win-sv).
+
 ## Tests
 
 ```console
@@ -182,9 +187,10 @@ npm run test:acceptance
 npm test
 ```
 
-Not yet run against a real system: a real user account as service account, the credentials dialog,
-`<securityDescriptor>`, `<stopexecutable>`, `--force` with dependent services, a roll over a real date change.
+Not yet run against a real system: a real user account as service account (and with it the right to log on as
+a service), the credentials dialog, `<securityDescriptor>`, `<stopexecutable>`, `--force` with dependent services,
+a roll over a real date change.
 
 ## License
 
-MIT. The configuration format and the behaviour it describes come from [WinSW](https://github.com/winsw/winsw) (MIT).
+[MIT](LICENSE). The configuration format and the behaviour it describes come from [WinSW](https://github.com/winsw/winsw) (MIT).

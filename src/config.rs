@@ -509,6 +509,30 @@ mod tests {
     }
 
     #[test]
+    fn empty_elements_count_as_absent() {
+        let c = parse(
+            "<service><id>a</id><executable>x</executable><arguments>one</arguments>
+               <startarguments>
+               </startarguments><stopexecutable></stopexecutable><stoparguments/></service>",
+        )
+        .unwrap();
+        assert_eq!((c.arguments.as_str(), c.stop_arguments, c.stop_executable), ("one", None, None));
+    }
+
+    #[test]
+    fn the_logon_right_is_given_unless_refused() {
+        let account = |inner: &str| {
+            parse(&format!("<service><id>a</id><executable>x</executable><serviceaccount><username>corp\\bob</username>{inner}</serviceaccount></service>"))
+                .unwrap()
+                .account
+                .unwrap()
+        };
+        assert!(account("").allow_service_logon);
+        assert!(account("<allowservicelogon>true</allowservicelogon>").allow_service_logon);
+        assert!(!account("<allowservicelogon>False</allowservicelogon>").allow_service_logon);
+    }
+
+    #[test]
     fn arguments_on_several_lines_and_relative_paths() {
         let c = parse(
             "<service><id>a</id><executable>java</executable>

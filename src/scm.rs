@@ -327,7 +327,7 @@ fn start_service(service: &Handle, wait: bool) -> Result<bool> {
 }
 
 fn stop_service(service: &Handle, wait: bool) -> Result<bool> {
-    // A service that is still starting takes no request (error 1061): it is asked again until it does,
+    // A service that is still starting takes no request (error 1052 or 1061): it is asked again until it does,
     // for a minute. One that is already stopping only has to be waited for.
     let patience = Instant::now() + Duration::from_secs(60);
     loop {
@@ -339,7 +339,7 @@ fn stop_service(service: &Handle, wait: bool) -> Result<bool> {
         if error == code::SERVICE_NOT_ACTIVE {
             return Ok(false);
         }
-        if error != code::SERVICE_CANNOT_ACCEPT_CTRL {
+        if error != code::SERVICE_CANNOT_ACCEPT_CTRL && error != code::INVALID_SERVICE_CONTROL {
             return Err(Error::win32(error, "Failed to stop the service."));
         }
         match query(service)?.dwCurrentState {

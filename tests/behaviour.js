@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const { execFileSync, spawnSync } = require('child_process');
+const { execFile, execFileSync, spawnSync } = require('child_process');
 
 const repo = path.resolve(process.env.WIN_SV_REPO || path.join(__dirname, '..', '..', 'node-win-sv'));
 const win = require(repo);
@@ -42,7 +42,15 @@ const alive = pid => { try { process.kill(pid, 0); return true } catch (e) { ret
 const get = url => new Promise(resolve => http.get(`http://127.0.0.1:${PORT}${url}`, res => { res.resume(); res.on('end', resolve) }));
 const hook = (name, text) => `<${name}><executable>cmd.exe</executable><arguments>/c echo ${text}</arguments><stdoutPath>${path.join(dir, 'hook.txt')}</stdoutPath></${name}>`;
 
-const configure = settings => fs.writeFileSync(path.join(dir, ID + '.xml'), '\ufeff' + `<service>
+// The number of failure actions registered for the service, read from the registry: no text to translate.
+const failureActions = () => {
+  const res = spawnSync(system('reg.exe'), ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\' + ID, '/v', 'FailureActions'], { encoding: 'utf8' });
+  const hex = (/REG_BINARY\s+([0-9A-F]+)/i.exec(res.stdout || '') || [])[1];
+  // SERVICE_FAILURE_ACTIONS: the count is the fourth 32 bit number
+  return hex ? Buffer.from(hex, 'hex').readUInt32LE(12) : 0;
+};
+
+const configure = (settings, onfailure = '<onfailure action="restart" delay="1 sec"/>') => fs.writeFileSync(path.join(dir, ID + '.xml'), '\ufeff' + `<service>
   <id>${ID}</id>
   <executable>${process.execPath}</executable>
   <arguments>
@@ -54,7 +62,7 @@ const configure = settings => fs.writeFileSync(path.join(dir, ID + '.xml'), '\uf
   <env name="FROM_FILE" value="in %BASE%"/>
   <startmode>manual</startmode>
   <stoptimeout>3 sec</stoptimeout>
-  <onfailure action="restart" delay="1 sec"/>
+  ${onfailure}
   ${settings}
 </service>`);
 
@@ -167,4 +175,52 @@ test('uninstall stops the service first; with <keepDetached> a detached process 
   } finally {
     try { process.kill(fourth.detached) } catch (e) { /* already gone */ }
   }
+});
+
+test('refresh removes the failure actions taken out of the file', async () => {
+  configure('');
+  assert.equal((await wrap('install')).code, 0);
+  assert.equal(failureActions(), 1);
+  configure('', '');
+  const res = await wrap('refresh');
+  assert.equal(res.code, 0, res.stdout + res.stderr);
+  assert.equal(failureActions(), 0);
+});
+
+test('a service that is still starting can be stopped', async () => {
+  configure('<prestart><executable>ping.exe</executable><arguments>-n 4 127.0.0.1</arguments></prestart>', '');
+  assert.equal((await wrap('start', '--no-wait')).code, 0);
+  assert.equal(await status(), 'Active (starting)');
+  const res = await wrap('stop');
+  assert.equal(res.code, 0, res.stdout + res.stderr);
+  assert.equal(await status(), 'Inactive (stopped)');
+});
+
+test('poststop also runs when the process ends by itself, and what it started is stopped', async () => {
+  configure(hook('poststop', 'poststop ran for %SERVICE_PID%'), '');
+  assert.equal((await wrap('start')).code, 0);
+  const fifth = await server(PORT);
+  await get('/exit');
+  await waitFor('the service to stop', async () => await status() === 'Inactive (stopped)', 10000);
+  assert.ok(fs.readFileSync(path.join(dir, 'hook.txt'), 'utf8').includes('poststop ran for ' + fifth.pid));
+  assert.equal(alive(fifth.grandchild), false, 'its child');
+  assert.equal((await wrap('uninstall')).code, 0);
+});
+
+test('install --password-stdin fails when nothing can be read', async () => {
+  const res = await new Promise(resolve => {
+    const child = execFile(exe, ['install', '--username', '.\\nobody', '--password-stdin'], { cwd: dir, windowsHide: true },
+      (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stderr }));
+    child.stdin.end();
+  });
+  assert.notEqual(res.code, 0);
+  assert.match(res.stderr, /standard input/);
+  assert.equal(await status(), 'NonExistent');
+});
+
+test('the virtual account of the service needs no password and no lookup', async () => {
+  configure(`<serviceaccount><username>NT SERVICE\\${ID}</username></serviceaccount>`);
+  const res = await wrap('install');
+  assert.equal(res.code, 0, res.stdout + res.stderr);
+  assert.equal((await win.services.get(ID)).account.toLowerCase(), ('NT SERVICE\\' + ID).toLowerCase());
 });

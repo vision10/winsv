@@ -1,0 +1,10 @@
+# With the MSVC toolchain the C runtime is linked into the executable, which then needs no
+# Visual C++ redistributable on the machine it is copied to. The GNU toolchain is not affected.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.i686-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
