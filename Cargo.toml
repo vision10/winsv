@@ -1,0 +1,20 @@
+[package]
+name = "winsv"
+version = "0.1.0"
+edition = "2021"
+description = "A small native Windows service wrapper: hosts any executable as a service, configured by an XML file. Drop-in replacement for WinSW in the win-sv npm package."
+license = "MIT"
+readme = "README.md"
+
+# windows-sys stays on 0.59: later versions link through raw-dylib, which on the GNU toolchain needs
+# binutils (dlltool and as) that rustup does not install. With the MSVC toolchain it can be updated.
+[dependencies]
+roxmltree = { version = "0.21.2", default-features = false, features = ["std"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Authentication_Identity", "Win32_Security_Credentials", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Environment", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Services", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_WindowsProgramming"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
