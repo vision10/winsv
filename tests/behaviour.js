@@ -15,7 +15,8 @@ const { execFile, execFileSync, spawnSync } = require('child_process');
 const repo = path.resolve(process.env.WIN_SV_REPO || path.join(__dirname, '..', '..', 'node-win-sv'));
 const win = require(repo);
 const { waitFor, exec, server, tmpDir, removeDir } = require(path.join(repo, 'tests', 'acceptance', 'helpers'));
-const wrapper = path.join(__dirname, '..', 'target', 'release', 'winsv.exe');
+// WINSV_EXE names another build, the 32 bit one for example
+const wrapper = path.resolve(process.env.WINSV_EXE || path.join(__dirname, '..', 'target', 'release', 'winsv.exe'));
 
 const system = name => path.join(process.env.SystemRoot, 'System32', name);
 const elevated = /S-1-16-(12288|16384)\b/.test(execFileSync(system('whoami.exe'), ['/groups', '/fo', 'csv', '/nh'], { encoding: 'utf8' }));

@@ -165,9 +165,10 @@ cargo build --release
 The executable is `target\release\winsv.exe`. Any Rust toolchain for Windows works; `windows-sys` is kept at 0.59
 so that the GNU toolchain (`stable-x86_64-pc-windows-gnu`, no Visual Studio needed) can link it.
 
-GitHub builds it as well (`.github/workflows/ci.yml`): every push to `main` is tested and its `winsv.exe` can be
-downloaded from the run page, under Artifacts. Pushing a tag named after the version in `Cargo.toml` (`v0.1.0`)
-publishes the executable and its SHA-256 as a release. The tests there use the `main` branch of
+GitHub builds it as well (`.github/workflows/ci.yml`), for 64 bit Windows (`winsv.exe`) and 32 bit Windows
+(`winsv-x86.exe`): every push to `main` is tested and the executables can be downloaded from the run page, under
+Artifacts. Pushing a tag named after the version in `Cargo.toml` (`v0.1.0`) publishes them with their SHA-256 as
+a release. For a 32 bit build of your own: `cargo build --release --target i686-pc-windows-msvc`. The tests there use the `main` branch of
 [win-sv](https://github.com/vision10/node-win-sv).
 
 ## Tests

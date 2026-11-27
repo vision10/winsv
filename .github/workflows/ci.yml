@@ -1,7 +1,8 @@
 name: CI
 
-# Tests and builds winsv.exe. The executable of every run can be downloaded from the run page (Artifacts).
-# Pushing a tag such as v0.1.0 also publishes it as a GitHub release; the tag has to be the Cargo.toml version.
+# Tests and builds winsv.exe for 64 bit and 32 bit Windows. The executables of every run can be downloaded
+# from the run page (Artifacts). Pushing a tag such as v0.1.0 also publishes them as a GitHub release;
+# the tag has to be the Cargo.toml version.
 
 on:
   push:
@@ -14,8 +15,19 @@ permissions:
 
 jobs:
   build:
+    name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: x64
+            target: x86_64-pc-windows-msvc
+          - name: x86
+            target: i686-pc-windows-msvc
+    env:
+      WINSV_EXE: ${{ github.workspace }}\target\${{ matrix.target }}\release\winsv.exe
     steps:
       - uses: actions/checkout@v4
 
@@ -39,13 +51,17 @@ jobs:
             exit 1
           fi
 
+      - name: Add the Rust target
+        run: rustup target add ${{ matrix.target }}
+
       - name: Unit tests
-        run: cargo test --locked
+        run: cargo test --locked --target ${{ matrix.target }}
 
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       # Hosted Windows runners are administrators, so real services can be installed without a prompt.
+      # The 32 bit executable is tested on the same 64 bit Windows.
       - name: Behaviour tests
         run: node tests/behaviour.js
         env:
@@ -55,12 +71,19 @@ jobs:
         working-directory: node-win-sv
         run: npm run test:acceptance
         env:
-          WIN_SV_EXE: ${{ github.workspace }}\target\release\winsv.exe
+          WIN_SV_EXE: ${{ env.WINSV_EXE }}
+
+      # winsv.exe is the 64 bit build, winsv-x86.exe the 32 bit one
+      - name: Name the executable
+        shell: bash
+        run: |
+          mkdir dist
+          cp "target/${{ matrix.target }}/release/winsv.exe" "dist/${{ matrix.name == 'x64' && 'winsv.exe' || 'winsv-x86.exe' }}"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: winsv-x64
-          path: target/release/winsv.exe
+          name: winsv-${{ matrix.name }}
+          path: dist/*.exe
           if-no-files-found: error
 
   release:
@@ -72,7 +95,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: winsv-x64
+          pattern: winsv-*
+          merge-multiple: true
 
       - name: Publish the release
         shell: bash
@@ -80,5 +104,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          sha256sum winsv.exe > winsv.exe.sha256
-          gh release create "$GITHUB_REF_NAME" winsv.exe winsv.exe.sha256 --title "$GITHUB_REF_NAME" --generate-notes
+          for file in winsv.exe winsv-x86.exe; do sha256sum "$file" > "$file.sha256"; done
+          gh release create "$GITHUB_REF_NAME" winsv.exe winsv.exe.sha256 winsv-x86.exe winsv-x86.exe.sha256 --title "$GITHUB_REF_NAME" --generate-notes
