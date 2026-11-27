@@ -2,7 +2,7 @@
 
 use std::path::Path;
 use std::ptr::{null, null_mut};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, FILETIME, HANDLE};
 use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
@@ -96,7 +96,9 @@ pub fn install(config: &Config, config_path: Option<&Path>, credentials: &Creden
     let user = credentials.username.as_deref().and_then(account::canonical);
     let user = user.as_deref();
     if let Some(user) = user {
-        if !account::is_built_in(user) {
+        // built-in and virtual accounts have the right by nature; <allowservicelogon>false</allowservicelogon> opts out
+        let wanted = config.account.as_ref().map_or(true, |account| account.allow_service_logon);
+        if wanted && !account::is_built_in(user) && !account::is_virtual(user) {
             account::grant_service_logon(user)?;
         }
     }
@@ -163,14 +165,15 @@ fn apply_settings(service: &Handle, config: &Config, refresh: bool) -> Result<()
         change(SERVICE_CONFIG_DESCRIPTION, &info as *const _ as _, "the description")?;
     }
 
-    if !config.failure_actions.is_empty() {
+    // on a refresh, actions removed from the file are removed from the service: no action with a list given clears them
+    if refresh || !config.failure_actions.is_empty() {
         if config.failure_actions.iter().any(|action| action.kind == SC_ACTION_REBOOT) {
             enable_shutdown_privilege();
         }
         let mut actions: Vec<SC_ACTION> =
             config.failure_actions.iter().map(|action| SC_ACTION { Type: action.kind, Delay: action.delay_ms }).collect();
         let info = SERVICE_FAILURE_ACTIONSW {
-            dwResetPeriod: config.reset_failure_secs,
+            dwResetPeriod: if actions.is_empty() { 0 } else { config.reset_failure_secs },
             lpRebootMsg: null_mut(),
             lpCommand: null_mut(),
             cActions: actions.len() as u32,
@@ -185,7 +188,8 @@ fn apply_settings(service: &Handle, config: &Config, refresh: bool) -> Result<()
         change(SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &info as *const _ as _, "the delayed automatic start")?;
     }
 
-    if let Some(timeout) = config.preshutdown_timeout_ms {
+    // 3 minutes is what Windows gives a service that never set it
+    if let Some(timeout) = config.preshutdown_timeout_ms.or(refresh.then_some(180_000)) {
         let info = SERVICE_PRESHUTDOWN_INFO { dwPreshutdownTimeout: timeout };
         change(SERVICE_CONFIG_PRESHUTDOWN_INFO, &info as *const _ as _, "the preshutdown timeout")?;
     }
@@ -323,13 +327,27 @@ fn start_service(service: &Handle, wait: bool) -> Result<bool> {
 }
 
 fn stop_service(service: &Handle, wait: bool) -> Result<bool> {
-    let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
-    if unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut status) } == 0 {
+    // A service that is still starting takes no request (error 1061): it is asked again until it does,
+    // for a minute. One that is already stopping only has to be waited for.
+    let patience = Instant::now() + Duration::from_secs(60);
+    loop {
+        let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+        if unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut status) } != 0 {
+            break;
+        }
         let error = unsafe { GetLastError() };
         if error == code::SERVICE_NOT_ACTIVE {
             return Ok(false);
         }
-        return Err(Error::win32(error, "Failed to stop the service."));
+        if error != code::SERVICE_CANNOT_ACCEPT_CTRL {
+            return Err(Error::win32(error, "Failed to stop the service."));
+        }
+        match query(service)?.dwCurrentState {
+            SERVICE_STOPPED => return Ok(false),
+            SERVICE_STOP_PENDING => break,
+            _ if Instant::now() < patience => std::thread::sleep(Duration::from_millis(200)),
+            _ => return Err(Error::win32(error, "Failed to stop the service.")),
+        }
     }
     if wait {
         wait_for(service, SERVICE_STOP_PENDING, SERVICE_STOPPED, "Failed to stop the service.")?;

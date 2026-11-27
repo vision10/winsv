@@ -62,6 +62,8 @@ pub struct Account {
     pub password: Option<String>,
     /// `dialog` or `console`: how to ask for what is missing.
     pub prompt: Option<String>,
+    /// `<allowservicelogon>false</allowservicelogon>`: the account is not given the right to log on
+    /// as a service at install time (it has it already, or a policy manages it).
     pub allow_service_logon: bool,
 }
 
@@ -178,7 +180,7 @@ impl Config {
                 username: child(node, "username").map(text).filter(|s| !s.is_empty()),
                 password: child(node, "password").map(|n| inner_text(n)),
                 prompt: child(node, "prompt").map(|n| text(n).to_lowercase()),
-                allow_service_logon: child(node, "allowservicelogon").map(|n| text(n).eq_ignore_ascii_case("true")).unwrap_or(false),
+                allow_service_logon: child(node, "allowservicelogon").map(|n| !text(n).eq_ignore_ascii_case("false")).unwrap_or(true),
             }),
         };
 
@@ -186,8 +188,9 @@ impl Config {
             name: optional(root, "name").filter(|s| !s.is_empty()).unwrap_or_else(|| id.clone()),
             description: optional(root, "description").unwrap_or_default(),
             executable: required(root, "executable")?,
+            // an element left empty counts as absent
             arguments: command_line(root, "startarguments").or_else(|| command_line(root, "arguments")).unwrap_or_default(),
-            stop_executable: optional(root, "stopexecutable"),
+            stop_executable: optional(root, "stopexecutable").filter(|s| !s.is_empty()),
             stop_arguments: command_line(root, "stoparguments"),
             working_directory: optional(root, "workingdirectory").filter(|s| !s.is_empty()).map(|p| dir.join(p)).unwrap_or_else(|| dir.clone()),
             priority: optional(root, "priority").map(|p| priority(&p)).transpose()?,
@@ -279,7 +282,9 @@ fn optional(parent: Node, tag: &'static str) -> Option<String> {
 
 /// A command line: it may be written on several lines, which are joined with spaces.
 fn command_line(parent: Node, tag: &'static str) -> Option<String> {
-    optional(parent, tag).map(|value| value.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" "))
+    optional(parent, tag)
+        .map(|value| value.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
 }
 
 fn required(parent: Node, tag: &'static str) -> Result<String> {

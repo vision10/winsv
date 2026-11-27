@@ -277,7 +277,7 @@ fn execute(command: Command, config: &Config, options: &Options, args: &[String]
         Command::Status | Command::SelfRestart => unreachable!(),
     };
     match result {
-        Err(e) if e.code == code::ACCESS_DENIED as i32 && !options.no_elevate && !relaunched && !elevate::is_elevated() => {
+        Err(e) if e.denied && !options.no_elevate && !relaunched && !elevate::is_elevated() => {
             elevate::relaunch(&forwarded, input)
         }
         other => other.map(|_| 0),

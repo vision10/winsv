@@ -42,13 +42,23 @@ pub fn canonical(name: &str) -> Option<String> {
 
 /// Built-in, managed (`name$`) and virtual accounts are installed without a password.
 pub fn needs_password(name: &str) -> bool {
-    !(is_built_in(name) || name.ends_with('$') || name.to_ascii_uppercase().starts_with("NT SERVICE\\"))
+    // the short names of the built-in accounts count as well: `LocalService`, `System`...
+    canonical(name).is_some_and(|name| !(is_built_in(&name) || name.ends_with('$') || is_virtual(&name)))
+}
+
+/// `NT SERVICE\name`: the account Windows makes for each service. It may log on as a service by nature.
+pub fn is_virtual(name: &str) -> bool {
+    name.to_ascii_uppercase().starts_with("NT SERVICE\\")
 }
 
 /// Reads one line from standard input: the password, without its line ending.
+/// An empty line is an empty password; no line at all (input closed) is an error.
 pub fn read_line() -> Result<String> {
     let mut line = String::new();
-    std::io::stdin().lock().read_line(&mut line).map_err(|e| Error::config(format!("Cannot read the standard input: {e}")))?;
+    let read = std::io::stdin().lock().read_line(&mut line).map_err(|e| Error::config(format!("Cannot read the standard input: {e}")))?;
+    if read == 0 {
+        return Err(Error::config("Nothing to read on the standard input."));
+    }
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
@@ -177,5 +187,6 @@ mod tests {
         assert_eq!(canonical("corp\\bob").as_deref(), Some("corp\\bob"));
         assert!(needs_password("corp\\bob") && needs_password(".\\bob"));
         assert!(!needs_password("NT AUTHORITY\\NetworkService") && !needs_password("corp\\gmsa$") && !needs_password("NT SERVICE\\app"));
+        assert!(!needs_password("LocalService") && !needs_password("network service") && !needs_password("System"));
     }
 }

@@ -162,6 +162,10 @@ fn serve(config: &Config) -> u32 {
         wlog::warn(&format!("Child process {} finished with code {exit_code}.", child.id()));
         kill_others(job, config.keep_detached);
         wait_for_pumps(&finished, pumps, Duration::from_secs(2));
+        // the process is gone, whoever ended it: what cleans up after it runs here as well
+        if let Some(hook) = &config.poststop {
+            run_hook("Post-stop", hook, config, SERVICE_RUNNING);
+        }
         if exit_code != 0 {
             crashed(exit_code);
         }

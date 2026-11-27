@@ -18,6 +18,7 @@ pub mod code {
     pub const DEPENDENT_SERVICES_RUNNING: u32 = 1051;
     pub const SERVICE_ALREADY_RUNNING: u32 = 1056;
     pub const SERVICE_DOES_NOT_EXIST: u32 = 1060;
+    pub const SERVICE_CANNOT_ACCEPT_CTRL: u32 = 1061;
     pub const SERVICE_NOT_ACTIVE: u32 = 1062;
     pub const FAILED_SERVICE_CONTROLLER_CONNECT: u32 = 1063;
     pub const SERVICE_MARKED_FOR_DELETE: u32 = 1072;
@@ -33,13 +34,16 @@ pub fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
 pub struct Error {
     pub code: i32,
     pub message: String,
+    /// Windows refused the call for lack of rights: the command may succeed as administrator.
+    /// Not set when 5 is only the exit code a service or its program reported.
+    pub denied: bool,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
     pub fn new(code: i32, message: impl Into<String>) -> Error {
-        Error { code, message: message.into() }
+        Error { code, message: message.into(), denied: false }
     }
 
     /// A problem with the configuration file or the command line.
@@ -53,7 +57,7 @@ impl Error {
     }
 
     pub fn win32(code: u32, context: &str) -> Error {
-        Error::new(code as i32, format!("{context} {}", os_message(code)))
+        Error { denied: code == code::ACCESS_DENIED, ..Error::new(code as i32, format!("{context} {}", os_message(code))) }
     }
 }
 

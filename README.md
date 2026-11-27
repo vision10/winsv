@@ -64,7 +64,8 @@ on the console and `<prompt>dialog</prompt>` in the credentials dialog of Window
 line still works, but other processes can read it while the command runs.
 
 `LocalSystem` (the default), `LocalService`, `NetworkService`, managed accounts (`name$`) and `NT SERVICE\name`
-need no password. Any other account is given the right to log on as a service.
+need no password. Any other account is given the right to log on as a service, unless the file says
+`<allowservicelogon>false</allowservicelogon>`.
 
 ## What the service does
 
@@ -98,7 +99,7 @@ Durations are written `10 sec`, `5 min`, `1 hour`, `1 day`. Relative paths are r
 | `onfailure action="" delay=""`, `resetfailure` | `restart`, `reboot` or `none`, up to three; the failure count is forgotten after `resetfailure` (default `1 day`) |
 | `serviceaccount` | `username`, `password`, `prompt` (`dialog` or `console`), `allowservicelogon` |
 | `securityDescriptor` | who may control the service, in SDDL |
-| `prestart`, `poststart`, `prestop`, `poststop` | a process to run at that moment: `executable`, `arguments`, `stdoutPath`, `stderrPath`. After the start, `SERVICE_PID` holds the id of the hosted process, also for `stopexecutable` |
+| `prestart`, `poststart`, `prestop`, `poststop` | a process to run at that moment: `executable`, `arguments`, `stdoutPath`, `stderrPath`. `poststop` also runs when the process ends by itself. After the start, `SERVICE_PID` holds the id of the hosted process, also for `stopexecutable` |
 | `preshutdown`, `preshutdownTimeout` | more time to stop when Windows shuts down |
 | `autoRefresh` | default `true`: a changed file is applied the next time the service is started, stopped or restarted |
 | `interactive` | allow the service to interact with the desktop (LocalSystem only) |

@@ -87,7 +87,14 @@ test('the output log is rolled by size, keeping 2 old files', async () => {
   for (let i = 0; i < 4; i++) { await get('/noise') }
   // looked at until it settles: a roll renames the files one after the other
   const logs = () => fs.readdirSync(path.join(dir, 'logs')).filter(name => name.endsWith('.out.log')).sort();
-  await waitFor('rolled logs', () => logs().length === 3, 10000);
+  let last = '';
+  await waitFor('rolled logs', () => {
+    let now;
+    try { now = logs().map(name => name + ':' + fs.statSync(path.join(dir, 'logs', name)).size).join() } catch (e) { return false }
+    const settled = now === last && logs().length === 3;
+    last = now;
+    return settled;
+  }, 10000);
   assert.deepEqual(logs(), [ID + '.0.out.log', ID + '.1.out.log', ID + '.out.log']);
   assert.ok(fs.statSync(path.join(dir, 'logs', ID + '.0.out.log')).size > 4096);
 });
