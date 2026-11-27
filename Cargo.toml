@@ -1,6 +1,6 @@
 [package]
 name = "winsv"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "A small native Windows service wrapper: hosts any executable as a service, configured by an XML file. Drop-in replacement for WinSW in the win-sv npm package."
 license = "MIT"
