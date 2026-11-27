@@ -5,6 +5,7 @@ edition = "2021"
 description = "A small native Windows service wrapper: hosts any executable as a service, configured by an XML file. Drop-in replacement for WinSW in the win-sv npm package."
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/vision10/winsv"
 
 # windows-sys stays on 0.59: later versions link through raw-dylib, which on the GNU toolchain needs
 # binutils (dlltool and as) that rustup does not install. With the MSVC toolchain it can be updated.
