@@ -1,5 +1,4 @@
-//! The account a service runs as: which ones need a password, the right to log on as a service,
-//! and reading a password without putting it on a command line.
+//! The account a service runs as: which ones need a password, the right to log on as a service, and reading a password without putting it on a command line.
 
 use std::io::{BufRead, Write};
 use std::ptr::null;
@@ -28,8 +27,7 @@ pub fn is_built_in(name: &str) -> bool {
         .any(|known| known.eq_ignore_ascii_case(name))
 }
 
-/// The name to register for an account, None for LocalSystem (the default of Windows).
-/// The built-in accounts are accepted without their `NT AUTHORITY` prefix.
+/// The name to register for an account, None for LocalSystem (the default of Windows). The built-in accounts are accepted without their `NT AUTHORITY` prefix.
 pub fn canonical(name: &str) -> Option<String> {
     let bare = name.strip_prefix(".\\").unwrap_or(name).to_ascii_lowercase();
     match bare.strip_prefix("nt authority\\").unwrap_or(&bare) {
@@ -51,8 +49,7 @@ pub fn is_virtual(name: &str) -> bool {
     name.to_ascii_uppercase().starts_with("NT SERVICE\\")
 }
 
-/// Reads one line from standard input: the password, without its line ending.
-/// An empty line is an empty password; no line at all (input closed) is an error.
+/// Reads one line from standard input: the password, without its line ending. An empty line is an empty password; no line at all (input closed) is an error.
 pub fn read_line() -> Result<String> {
     let mut line = String::new();
     let read = std::io::stdin().lock().read_line(&mut line).map_err(|e| Error::config(format!("Cannot read the standard input: {e}")))?;
@@ -82,8 +79,7 @@ pub fn prompt(question: &str, secret: bool) -> Result<String> {
     answer
 }
 
-/// Asks for the account in the credentials dialog of Windows. Returns the user name and the password.
-/// Fails with 1223 when the dialog is cancelled.
+/// Asks for the account in the credentials dialog of Windows. Returns the user name and the password. Fails with 1223 when the dialog is cancelled.
 pub fn prompt_dialog(service: &str, username: Option<&str>) -> Result<(String, String)> {
     const GENERIC_CREDENTIALS: u32 = 0x40000;
     const ALWAYS_SHOW_UI: u32 = 0x80;

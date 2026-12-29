@@ -14,7 +14,7 @@ const { execFile, execFileSync, spawnSync } = require('child_process');
 
 const repo = path.resolve(process.env.WIN_SV_REPO || path.join(__dirname, '..', '..', 'node-win-sv'));
 const win = require(repo);
-const { waitFor, exec, server, tmpDir, removeDir } = require(path.join(repo, 'tests', 'acceptance', 'helpers'));
+const { sleep, waitFor, exec, server, tmpDir, removeDir } = require(path.join(repo, 'tests', 'acceptance', 'helpers'));
 // WINSV_EXE names another build, the 32 bit one for example
 const wrapper = path.resolve(process.env.WINSV_EXE || path.join(__dirname, '..', 'target', 'release', 'winsv.exe'));
 
@@ -205,6 +205,51 @@ test('poststop also runs when the process ends by itself, and what it started is
   await waitFor('the service to stop', async () => await status() === 'Inactive (stopped)', 10000);
   assert.ok(fs.readFileSync(path.join(dir, 'hook.txt'), 'utf8').includes('poststop ran for ' + fifth.pid));
   assert.equal(alive(fifth.grandchild), false, 'its child');
+  assert.equal((await wrap('uninstall')).code, 0);
+});
+
+// a probe every second; two failures in a row are a failure of the service
+const healthCheck = probe => `<healthcheck>${probe}<interval>1 sec</interval><timeout>1 sec</timeout><failures>2</failures><startdelay>1 sec</startdelay></healthcheck>`;
+const wrapperLog = () => fs.readFileSync(path.join(dir, ID + '.wrapper.log'), 'utf8');
+
+test('a process that no longer answers its health check is stopped, and Windows restarts the service', async () => {
+  configure(healthCheck(`<url>http://127.0.0.1:${PORT}/health</url>`) + hook('poststop', 'poststop ran for %SERVICE_PID%'));
+  const res = await wrap('install', '--start');
+  assert.equal(res.code, 0, res.stdout + res.stderr);
+  const healthy = await server(PORT);
+  const before = wrapperLog().length;
+  await sleep(4000);
+  assert.equal((await server(PORT)).pid, healthy.pid, 'a process that answers is left alone');
+  assert.doesNotMatch(wrapperLog().slice(before), /Health check/);
+
+  await get('/hang');
+  const next = await server(PORT, healthy.pid);
+  assert.match(wrapperLog().slice(before), /Health check failed \(2 of 2\): no answer in time/);
+  assert.equal(alive(healthy.pid), false, 'the process');
+  assert.equal(alive(healthy.grandchild), false, 'its child');
+  assert.ok(fs.readFileSync(path.join(dir, 'hook.txt'), 'utf8').includes('poststop ran for ' + healthy.pid));
+  assert.equal(await status(), 'Active (running)');
+  assert.ok(next.pid);
+});
+
+test('a health check can be a command; without <onfailure> the service stays stopped; a stop is not a failure', async () => {
+  const flag = path.join(dir, 'unhealthy');
+  configure(healthCheck(`<executable>cmd.exe</executable><arguments>/c if exist "${flag}" exit 1</arguments>`), '');
+  assert.equal((await wrap('restart')).code, 0);
+  assert.equal(failureActions(), 0);
+  const healthy = await server(PORT);
+  const before = wrapperLog().length;
+  await sleep(4000);
+  assert.equal(await status(), 'Active (running)');
+  assert.equal((await wrap('stop')).code, 0);
+  assert.doesNotMatch(wrapperLog().slice(before), /Health check/);
+
+  assert.equal((await wrap('start')).code, 0);
+  const second = await server(PORT, healthy.pid);
+  fs.writeFileSync(flag, '');
+  await waitFor('the service to stop', async () => await status() === 'Inactive (stopped)', 20000);
+  assert.match(wrapperLog().slice(before), /Health check failed \(2 of 2\): cmd\.exe exited with code 1/);
+  assert.equal(alive(second.pid), false, 'the process');
   assert.equal((await wrap('uninstall')).code, 0);
 });
 

@@ -1,12 +1,11 @@
 //! winsv: hosts an executable as a Windows service, configured by an XML file.
 //!
-//! A drop-in replacement for WinSW v3 in the `win-sv` npm package: same commands, same exit codes,
-//! same configuration file. `MyApp.exe` reads `MyApp.xml` from its own folder. Started without
-//! arguments by the service control manager, it runs the service itself.
+//! A drop-in replacement for WinSW v3 in the `win-sv` npm package: same commands, same exit codes, same configuration file. `MyApp.exe` reads `MyApp.xml` from its own folder. Started without arguments by the service control manager, it runs the service itself.
 
 mod account;
 mod config;
 mod elevate;
+mod health;
 mod logs;
 mod scm;
 mod service;
@@ -105,8 +104,7 @@ fn parse_options(args: &[String]) -> std::result::Result<Options, String> {
     Ok(options)
 }
 
-/// The configuration file: the one given on the command line, else the file named like this
-/// executable with the `.xml` extension, in the same folder (`MyApp.exe` reads `MyApp.xml`).
+/// The configuration file: the one given on the command line, else the file named like this executable with the `.xml` extension, in the same folder (`MyApp.exe` reads `MyApp.xml`).
 fn config_path(given: Option<&Path>) -> Result<PathBuf> {
     if let Some(path) = given {
         return Ok(path.to_path_buf());
@@ -160,8 +158,7 @@ fn run() -> i32 {
         relaunched = true;
     }
 
-    // Started by the service control manager: no argument, or only the configuration file
-    // when the service was installed with one.
+    // Started by the service control manager: no argument, or only the configuration file when the service was installed with one.
     match args.as_slice() {
         [] => return service_mode(None),
         [path] if Command::parse(path).is_none() && !path.starts_with('-') && Path::new(path).is_file() => {
@@ -216,8 +213,7 @@ fn run() -> i32 {
     }
 }
 
-/// Runs the service. Without a service control manager on the other side, this was a person
-/// starting the executable without arguments.
+/// Runs the service. Without a service control manager on the other side, this was a person starting the executable without arguments.
 fn service_mode(config: Option<&Path>) -> i32 {
     let config = match load_config(config) {
         Ok(config) => config,
@@ -252,8 +248,7 @@ fn execute(command: Command, config: &Config, options: &Options, args: &[String]
         return self_restart(options.config.as_deref()).map(|_| 0);
     }
 
-    // What `install` needs from the person or the standard input is collected before asking
-    // for administrator rights: the elevated process has neither.
+    // What `install` needs from the person or the standard input is collected before asking for administrator rights: the elevated process has neither.
     let mut forwarded = args.to_vec();
     let mut input = None;
     let credentials = match command {
@@ -261,9 +256,7 @@ fn execute(command: Command, config: &Config, options: &Options, args: &[String]
         _ => Credentials::default(),
     };
 
-    // The command is simply tried: Windows decides who may do what. An account that was given rights
-    // on the service needs no administrator, and nothing is asked for a command that has nothing to do.
-    // Only when Windows refuses is the command run again behind a UAC prompt.
+    // The command is simply tried: Windows decides who may do what. An account that was given rights on the service needs no administrator, and nothing is asked for a command that has nothing to do. Only when Windows refuses is the command run again behind a UAC prompt.
     let result = match command {
         Command::Install => scm::install(config, options.config.as_deref(), &credentials).and_then(|_| match options.start {
             true => scm::start(config, options.no_wait),
@@ -284,10 +277,7 @@ fn execute(command: Command, config: &Config, options: &Options, args: &[String]
     }
 }
 
-/// The account the service is installed with: `<serviceaccount>` first, then the command line.
-/// A password never has to be on the command line: `--password-stdin` reads it from the standard input,
-/// `<prompt>console</prompt>` asks for it. Either way it reaches the elevated process through a pipe:
-/// `forwarded` and `input` are updated to what that process is given.
+/// The account the service is installed with: `<serviceaccount>` first, then the command line. A password never has to be on the command line: `--password-stdin` reads it from the standard input, `<prompt>console</prompt>` asks for it. Either way it reaches the elevated process through a pipe: `forwarded` and `input` are updated to what that process is given.
 fn credentials(config: &Config, options: &Options, forwarded: &mut Vec<String>, input: &mut Option<String>) -> Result<Credentials> {
     let account = config.account.as_ref();
     let mut username = account.and_then(|a| a.username.clone()).or_else(|| options.username.clone());
@@ -336,8 +326,7 @@ fn credentials(config: &Config, options: &Options, forwarded: &mut Vec<String>, 
     Ok(Credentials { username, password })
 }
 
-/// Starts `restart` as a process of its own and returns at once. The hosted process can call this:
-/// the restart goes on after the service, and with it the caller, has been stopped.
+/// Starts `restart` as a process of its own and returns at once. The hosted process can call this: the restart goes on after the service, and with it the caller, has been stopped.
 fn self_restart(config: Option<&Path>) -> Result<()> {
     let exe = env::current_exe().map_err(|e| Error::config(format!("Cannot locate the executable: {e}")))?;
     // nobody is there to answer a UAC prompt
@@ -345,8 +334,7 @@ fn self_restart(config: Option<&Path>) -> Result<()> {
     if let Some(path) = config {
         line.push_str(&format!(" \"{}\"", path.display()));
     }
-    // A new process group keeps the Ctrl+C sent to the hosted process away from it; breaking away
-    // from the job keeps it alive when the service stops. Outside a job that flag may be refused.
+    // A new process group keeps the Ctrl+C sent to the hosted process away from it; breaking away from the job keeps it alive when the service stops. Outside a job that flag may be refused.
     for flags in [CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP] {
         let mut command_line = wide(&line);
         let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };

@@ -5,7 +5,7 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -23,21 +23,24 @@ use windows_sys::Win32::System::Threading::{
     WaitForSingleObject, INFINITE, PROCESS_TERMINATE,
 };
 
-use crate::config::{Config, Hook, LogMode};
+use crate::config::{Config, HealthCheck, Hook, LogMode};
 use crate::logs::{pump, Sink};
 use crate::util::{wide, Error, Result};
-use crate::{scm, wlog};
+use crate::{health, scm, wlog};
 
 static CONFIG: OnceLock<Config> = OnceLock::new();
 static STATUS_HANDLE: AtomicUsize = AtomicUsize::new(0);
 static STOP_EVENT: AtomicUsize = AtomicUsize::new(0);
 static CHECKPOINT: AtomicU32 = AtomicU32::new(0);
+/// Set when the hosted process is gone or going: the health check has nothing left to watch.
+static HEALTH_OFF: AtomicBool = AtomicBool::new(false);
 
 /// How long the service control manager is told to wait for the next progress report.
 const WAIT_HINT_MS: u32 = 15_000;
+/// Exit code of the wrapper when it stopped the process because of `<healthcheck>`.
+const UNHEALTHY_EXIT_CODE: i32 = 1;
 
-/// Connects to the service control manager and runs the service until it stops.
-/// Fails with error 1063 when this process was not started as a service.
+/// Connects to the service control manager and runs the service until it stops. Fails with error 1063 when this process was not started as a service.
 pub fn run(config: Config) -> Result<()> {
     let name = wide(&config.id);
     let _ = CONFIG.set(config);
@@ -106,15 +109,13 @@ unsafe extern "system" fn service_main(_count: u32, _arguments: *mut *mut u16) {
     set_status(SERVICE_STOPPED, exit_code);
 }
 
-/// Runs the hosted process until the service is stopped. Returns the exit code reported with the stopped
-/// state; does not return when the process dies by itself with an error (see `crashed`).
-fn serve(config: &Config) -> u32 {
+/// Runs the hosted process until the service is stopped. Returns the exit code reported with the stopped state; does not return when the process dies by itself with an error (see `crashed`).
+fn serve(config: &'static Config) -> u32 {
     wlog::debug("Starting in service mode.");
     scm::auto_refresh(config);
 
     unsafe {
-        // The console is what carries Ctrl+C to the hosted process. It is created before this process
-        // enters the job below, so that the console host is not counted as part of the service.
+        // The console is what carries Ctrl+C to the hosted process. It is created before this process enters the job below, so that the console host is not counted as part of the service.
         AllocConsole();
         SetConsoleOutputCP(65001);
         SetConsoleCtrlHandler(Some(ignore_console_event), 1);
@@ -155,8 +156,15 @@ fn serve(config: &Config) -> u32 {
     set_status(SERVICE_RUNNING, 0);
     wlog::info("Service started successfully.");
 
-    let handles = [STOP_EVENT.load(Ordering::SeqCst) as HANDLE, child.as_raw_handle() as HANDLE];
-    let signalled = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+    let stop_event = STOP_EVENT.load(Ordering::SeqCst) as HANDLE;
+    let unhealthy = match &config.health_check {
+        Some(check) => watch_health(check, config),
+        None => null_mut(),
+    };
+    let handles = [stop_event, child.as_raw_handle() as HANDLE, unhealthy];
+    let count = if unhealthy.is_null() { 2 } else { 3 };
+    let signalled = unsafe { WaitForMultipleObjects(count, handles.as_ptr(), 0, INFINITE) };
+    HEALTH_OFF.store(true, Ordering::SeqCst);
     if signalled == WAIT_OBJECT_0 + 1 {
         let exit_code = child.wait().ok().and_then(|status| status.code()).unwrap_or(1);
         wlog::warn(&format!("Child process {} finished with code {exit_code}.", child.id()));
@@ -173,14 +181,72 @@ fn serve(config: &Config) -> u32 {
         return 0;
     }
 
-    stop(config, &mut child, job);
+    if signalled == WAIT_OBJECT_0 + 2 {
+        // The process is stopped like for a stop request, but the service stays "running" for Windows until the wrapper exits without reporting a clean stop: that is what makes the failure actions apply.
+        wlog::error("The process is not healthy: stopping it. The failure actions of the service apply.");
+        stop(config, &mut child, job, SERVICE_RUNNING);
+        wait_for_pumps(&finished, pumps, Duration::from_secs(2));
+        if unsafe { WaitForSingleObject(stop_event, 0) } != WAIT_OBJECT_0 {
+            crashed(UNHEALTHY_EXIT_CODE);
+        }
+        // a stop was asked for in the meantime: it wins
+        wlog::info("Service stopped successfully.");
+        return 0;
+    }
+
+    stop(config, &mut child, job, SERVICE_STOP_PENDING);
     wait_for_pumps(&finished, pumps, Duration::from_secs(2));
     wlog::info("Service stopped successfully.");
     0
 }
 
-/// The hosted process died. The wrapper exits without reporting a clean stop, which is what makes
-/// the service control manager apply the failure actions registered at install time.
+/// Starts the thread of `<healthcheck>`. The event it returns is set when the probe has failed `<failures>` times in a row; null when the event cannot be created.
+fn watch_health(check: &'static HealthCheck, config: &'static Config) -> HANDLE {
+    let unhealthy = unsafe { CreateEventW(null(), 1, 0, null()) };
+    if unhealthy.is_null() {
+        wlog::warn(&Error::last("Failed to set up the health check.").message);
+        return unhealthy;
+    }
+    let event = unhealthy as usize;
+    std::thread::spawn(move || {
+        // waits, and tells whether there is nothing left to watch: the service stops or the process is gone
+        let over = |wait_ms: u32| {
+            let stopping = unsafe { WaitForSingleObject(STOP_EVENT.load(Ordering::SeqCst) as HANDLE, wait_ms) } == WAIT_OBJECT_0;
+            stopping || HEALTH_OFF.load(Ordering::SeqCst)
+        };
+        if over(check.start_delay_ms) {
+            return;
+        }
+        let mut failed = 0;
+        loop {
+            let result = health::check(&check.probe, Duration::from_millis(check.timeout_ms as u64), &config.working_directory);
+            if over(0) {
+                return;
+            }
+            match result {
+                Ok(()) if failed > 0 => {
+                    wlog::info("Health check passed again.");
+                    failed = 0;
+                }
+                Ok(()) => {}
+                Err(reason) => {
+                    failed += 1;
+                    wlog::warn(&format!("Health check failed ({failed} of {}): {reason}", check.failures));
+                    if failed >= check.failures {
+                        unsafe { SetEvent(event as HANDLE) };
+                        return;
+                    }
+                }
+            }
+            if over(check.interval_ms) {
+                return;
+            }
+        }
+    });
+    unhealthy
+}
+
+/// The hosted process died. The wrapper exits without reporting a clean stop, which is what makes the service control manager apply the failure actions registered at install time.
 fn crashed(exit_code: i32) -> ! {
     std::process::exit(exit_code)
 }
@@ -231,8 +297,14 @@ fn wait_for_pumps(finished: &Receiver<()>, pumps: usize, timeout: Duration) {
     }
 }
 
-/// Waits for a process, telling the service control manager every second that work is in progress.
-/// Returns false when `deadline` passes first.
+/// Tells the service control manager that a start or a stop is still going on. A running service has nothing to report, and must not undo the "stopping" that a stop request set in the meantime.
+fn progress(state: u32) {
+    if state != SERVICE_RUNNING {
+        set_status(state, 0);
+    }
+}
+
+/// Waits for a process, telling the service control manager every second that work is in progress. Returns false when `deadline` passes first.
 fn wait_pending(process: HANDLE, state: u32, deadline: Option<Instant>) -> bool {
     loop {
         let wait = match deadline {
@@ -242,17 +314,17 @@ fn wait_pending(process: HANDLE, state: u32, deadline: Option<Instant>) -> bool 
         if unsafe { WaitForSingleObject(process, wait.as_millis() as u32) } == WAIT_OBJECT_0 {
             return true;
         }
-        set_status(state, 0);
+        progress(state);
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return false;
         }
     }
 }
 
-/// Asks the hosted process to finish, kills it and what it started when it takes longer than `<stoptimeout>`.
-fn stop(config: &Config, child: &mut Child, job: HANDLE) {
+/// Asks the hosted process to finish, kills it and what it started when it takes longer than `<stoptimeout>`. `state` is what the service is for Windows meanwhile.
+fn stop(config: &Config, child: &mut Child, job: HANDLE, state: u32) {
     if let Some(hook) = &config.prestop {
-        run_hook("Pre-stop", hook, config, SERVICE_STOP_PENDING);
+        run_hook("Pre-stop", hook, config, state);
     }
 
     wlog::info(&format!("Stopping {}", config.id));
@@ -269,7 +341,7 @@ fn stop(config: &Config, child: &mut Child, job: HANDLE) {
         command.current_dir(&config.working_directory).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         match command.spawn() {
             Ok(mut stopper) => {
-                wait_pending(stopper.as_raw_handle() as HANDLE, SERVICE_STOP_PENDING, Some(deadline));
+                wait_pending(stopper.as_raw_handle() as HANDLE, state, Some(deadline));
                 let _ = stopper.kill();
                 let _ = stopper.wait();
             }
@@ -279,7 +351,7 @@ fn stop(config: &Config, child: &mut Child, job: HANDLE) {
         wlog::warn(&Error::last("Failed to send Ctrl+C to the process.").message);
     }
 
-    if wait_pending(process, SERVICE_STOP_PENDING, Some(deadline)) {
+    if wait_pending(process, state, Some(deadline)) {
         let exit_code = child.wait().ok().and_then(|status| status.code()).unwrap_or(0);
         wlog::info(&format!("Child process {} canceled with code {exit_code}.", child.id()));
     } else {
@@ -291,12 +363,12 @@ fn stop(config: &Config, child: &mut Child, job: HANDLE) {
     // what the process started received Ctrl+C as well and has until the same deadline
     while !others(job, config.keep_detached).is_empty() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
-        set_status(SERVICE_STOP_PENDING, 0);
+        progress(state);
     }
     kill_others(job, config.keep_detached);
 
     if let Some(hook) = &config.poststop {
-        run_hook("Post-stop", hook, config, SERVICE_STOP_PENDING);
+        run_hook("Post-stop", hook, config, state);
     }
     wlog::info(&format!("Finished {}", config.id));
 }
@@ -337,11 +409,9 @@ fn run_hook(name: &str, hook: &Hook, config: &Config, state: u32) {
     }
 }
 
-/// Puts this process in a job. Everything it starts lands in the same job, which is how the whole
-/// process tree is found when the service stops, and killed if the wrapper itself is.
+/// Puts this process in a job. Everything it starts lands in the same job, which is how the whole process tree is found when the service stops, and killed if the wrapper itself is.
 ///
-/// With `keep_detached` the job only keeps track of the processes: those that detached themselves are
-/// meant to outlive the service, so nothing is killed when the job is closed.
+/// With `keep_detached` the job only keeps track of the processes: those that detached themselves are meant to outlive the service, so nothing is killed when the job is closed.
 fn create_job(keep_detached: bool) -> HANDLE {
     unsafe {
         let job = CreateJobObjectW(null(), null());
@@ -369,8 +439,7 @@ fn create_job(keep_detached: bool) -> HANDLE {
 
 /// The processes of the job other than this one.
 ///
-/// With `keep_detached`, only those still attached to the console of the service: a process started
-/// detached (in Node.js: `spawn(..., { detached: true })` and `unref()`) is left alone.
+/// With `keep_detached`, only those still attached to the console of the service: a process started detached (in Node.js: `spawn(..., { detached: true })` and `unref()`) is left alone.
 fn others(job: HANDLE, keep_detached: bool) -> Vec<u32> {
     if job.is_null() {
         return Vec::new();

@@ -1,8 +1,6 @@
 name: CI
 
-# Tests and builds winsv.exe for 64 bit and 32 bit Windows. The executables of every run can be downloaded
-# from the run page (Artifacts). Pushing a tag such as v0.1.0 also publishes them as a GitHub release;
-# the tag has to be the Cargo.toml version.
+# Tests and builds winsv.exe for 64 bit and 32 bit Windows. The executables of every run can be downloaded from the run page (Artifacts). Pushing a tag such as v0.1.0 also publishes them as a GitHub release; the tag has to be the Cargo.toml version.
 
 on:
   push:
@@ -60,8 +58,7 @@ jobs:
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
 
-      # Hosted Windows runners are administrators, so real services can be installed without a prompt.
-      # The 32 bit executable is tested on the same 64 bit Windows.
+      # Hosted Windows runners are administrators, so real services can be installed without a prompt. The 32 bit executable is tested on the same 64 bit Windows.
       - name: Behaviour tests
         run: node tests/behaviour.js
         env:

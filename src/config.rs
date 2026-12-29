@@ -62,9 +62,30 @@ pub struct Account {
     pub password: Option<String>,
     /// `dialog` or `console`: how to ask for what is missing.
     pub prompt: Option<String>,
-    /// `<allowservicelogon>false</allowservicelogon>`: the account is not given the right to log on
-    /// as a service at install time (it has it already, or a policy manages it).
+    /// `<allowservicelogon>false</allowservicelogon>`: the account is not given the right to log on as a service at install time (it has it already, or a policy manages it).
     pub allow_service_logon: bool,
+}
+
+/// How `<healthcheck>` asks the hosted process whether it still works.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Probe {
+    /// `<tcp>`: a connection to `address` (host:port) is accepted.
+    Tcp { address: String },
+    /// `<url>`: a GET of `path` on `address` is answered with a 2xx status. `host` is the Host header.
+    Http { address: String, host: String, path: String },
+    /// `<executable>`: the command ends with exit code 0.
+    Command { executable: String, arguments: Option<String> },
+}
+
+/// `<healthcheck>`: the process is stopped, as a failure, when the probe fails `failures` times in a row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HealthCheck {
+    pub probe: Probe,
+    pub interval_ms: u32,
+    pub timeout_ms: u32,
+    pub failures: u32,
+    /// Time left to the process to start before the first probe.
+    pub start_delay_ms: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -122,11 +143,11 @@ pub struct Config {
     pub poststart: Option<Hook>,
     pub prestop: Option<Hook>,
     pub poststop: Option<Hook>,
+    pub health_check: Option<HealthCheck>,
 }
 
 impl Config {
-    /// Reads the file. Variables it defines (`<env>`, BASE, SERVICE_ID...) are set in the environment
-    /// of this process, so that later values can refer to them and the hosted process inherits them.
+    /// Reads the file. Variables it defines (`<env>`, BASE, SERVICE_ID...) are set in the environment of this process, so that later values can refer to them and the hosted process inherits them.
     pub fn load(path: &Path) -> Result<Config> {
         let bytes = std::fs::read(path)
             .map_err(|e| Error::config(format!("Unable to read {}: {e}", path.display())))?;
@@ -218,6 +239,7 @@ impl Config {
             poststart: hook(root, "poststart"),
             prestop: hook(root, "prestop"),
             poststop: hook(root, "poststop"),
+            health_check: health_check(root)?,
             id,
             dir,
             base_name,
@@ -427,6 +449,78 @@ fn hook(root: Node, tag: &'static str) -> Option<Hook> {
     })
 }
 
+fn health_check(root: Node) -> Result<Option<HealthCheck>> {
+    let Some(node) = child(root, "healthcheck") else {
+        return Ok(None);
+    };
+    let value = |tag| optional(node, tag).filter(|s| !s.is_empty());
+    let probe = match (value("url"), value("tcp"), value("executable")) {
+        (Some(url), None, None) => http_probe(&url)?,
+        (None, Some(address), None) => Probe::Tcp { address: with_port(&address, None)? },
+        (None, None, Some(executable)) => Probe::Command { executable, arguments: command_line(node, "arguments") },
+        _ => return Err(Error::config("<healthcheck> needs one of <url>, <tcp> or <executable>")),
+    };
+    let duration = |tag, default: u32| -> Result<u32> {
+        match optional(node, tag).map(|v| duration_ms(&v)).transpose()? {
+            Some(0) => Err(Error::config(format!("<{tag}> of <healthcheck> cannot be 0"))),
+            other => Ok(other.unwrap_or(default)),
+        }
+    };
+    let interval_ms = duration("interval", 30_000)?;
+    let failures = integer(node, "failures", 3)?;
+    if failures == 0 || failures > 1000 {
+        return Err(Error::config("<failures> of <healthcheck> must be between 1 and 1000"));
+    }
+    Ok(Some(HealthCheck {
+        probe,
+        interval_ms,
+        timeout_ms: duration("timeout", 5000)?,
+        failures: failures as u32,
+        start_delay_ms: optional(node, "startdelay").map(|v| duration_ms(&v)).transpose()?.unwrap_or(interval_ms),
+    }))
+}
+
+/// `http://host[:port][/path]`
+fn http_probe(url: &str) -> Result<Probe> {
+    let invalid = || Error::config(format!("<url> of <healthcheck> must look like http://host:port/path, not '{url}'"));
+    if url.get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://")) {
+        return Err(Error::config("<url> of <healthcheck> cannot be https: use <executable> with a command that makes the request"));
+    }
+    let rest = url.get(..7).filter(|scheme| scheme.eq_ignore_ascii_case("http://")).map(|_| &url[7..]).ok_or_else(invalid)?;
+    let rest = rest.split('#').next().unwrap_or_default();
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (host, path) = rest.split_at(end);
+    if host.contains('@') || url.contains(char::is_whitespace) {
+        return Err(invalid());
+    }
+    Ok(Probe::Http {
+        address: with_port(host, Some(80)).map_err(|_| invalid())?,
+        host: host.to_string(),
+        path: if path.starts_with('/') { path.to_string() } else { format!("/{path}") },
+    })
+}
+
+/// `host:port`, with the default port when none is written. An IPv6 address is written `[::1]:port`.
+fn with_port(address: &str, default: Option<u16>) -> Result<String> {
+    let invalid = || Error::config(format!("<tcp> of <healthcheck> must look like host:port, not '{address}'"));
+    let (host, port) = match address.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
+        Some((host, after)) => (format!("[{host}]"), after.strip_prefix(':')),
+        None if address.starts_with('[') => return Err(invalid()),
+        None => match address.rsplit_once(':') {
+            Some((host, port)) => (host.to_string(), Some(port)),
+            None => (address.to_string(), None),
+        },
+    };
+    let port = match port {
+        Some(port) => port.parse::<u16>().ok().filter(|port| *port != 0).ok_or_else(invalid)?,
+        None => default.ok_or_else(invalid)?,
+    };
+    if host.is_empty() || host == "[]" || host.contains([':', '/', ' ']) && !host.starts_with('[') {
+        return Err(invalid());
+    }
+    Ok(format!("{host}:{port}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -567,6 +661,47 @@ mod tests {
         assert!(c.keep_detached);
         let c = parse("<service><id>a</id><executable>x</executable><log mode=\"append\"><timestamp>HH:mm:ss</timestamp></log></service>").unwrap();
         assert_eq!(c.log_options, LogOptions { timestamp: Some("HH:mm:ss".into()), ..LogOptions::default() });
+    }
+
+    #[test]
+    fn health_checks() {
+        let check = |inner: &str| parse(&format!("<service><id>a</id><executable>x</executable><healthcheck>{inner}</healthcheck></service>")).map(|c| c.health_check.unwrap());
+        assert!(parse("<service><id>a</id><executable>x</executable></service>").unwrap().health_check.is_none());
+
+        let c = check("<url>http://127.0.0.1:3000/health?deep=1</url>").unwrap();
+        assert_eq!(c.probe, Probe::Http { address: "127.0.0.1:3000".into(), host: "127.0.0.1:3000".into(), path: "/health?deep=1".into() });
+        assert_eq!((c.interval_ms, c.timeout_ms, c.failures, c.start_delay_ms), (30_000, 5000, 3, 30_000));
+        assert_eq!(check("<url>HTTP://localhost</url>").unwrap().probe, Probe::Http { address: "localhost:80".into(), host: "localhost".into(), path: "/".into() });
+        assert_eq!(check("<url>http://[::1]:8080?x#top</url>").unwrap().probe, Probe::Http { address: "[::1]:8080".into(), host: "[::1]:8080".into(), path: "/?x".into() });
+
+        let c = check("<tcp>localhost:5432</tcp><interval>10 sec</interval><timeout>2 sec</timeout><failures>5</failures><startdelay>1 min</startdelay>").unwrap();
+        assert_eq!(c.probe, Probe::Tcp { address: "localhost:5432".into() });
+        assert_eq!((c.interval_ms, c.timeout_ms, c.failures, c.start_delay_ms), (10_000, 2000, 5, 60_000));
+        assert_eq!(check("<tcp>[::1]:5432</tcp><startdelay>0</startdelay>").unwrap().start_delay_ms, 0);
+
+        let c = check("<executable>cmd.exe</executable><arguments>/c exit 0</arguments><interval>5 sec</interval>").unwrap();
+        assert_eq!(c.probe, Probe::Command { executable: "cmd.exe".into(), arguments: Some("/c exit 0".into()) });
+        assert_eq!(c.start_delay_ms, 5000);
+
+        for wrong in [
+            "",
+            "<url>http://a</url><tcp>a:1</tcp>",
+            "<url>https://127.0.0.1/health</url>",
+            "<url>127.0.0.1:3000</url>",
+            "<url>http://user@host/</url>",
+            "<url>http://host:port/</url>",
+            "<url>http:///path</url>",
+            "<tcp>localhost</tcp>",
+            "<tcp>localhost:0</tcp>",
+            "<tcp>::1:80</tcp>",
+            "<tcp>[::1</tcp>",
+            "<tcp>a:1</tcp><interval>0</interval>",
+            "<tcp>a:1</tcp><timeout>0 sec</timeout>",
+            "<tcp>a:1</tcp><failures>0</failures>",
+            "<tcp>a:1</tcp><failures>many</failures>",
+        ] {
+            assert!(check(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]

@@ -10,9 +10,7 @@ use crate::config::{LogMode, LogOptions};
 use crate::util::{format_date, from_ticks, now, to_ticks, TICKS_PER_DAY, TICKS_PER_SECOND};
 use crate::wlog;
 
-/// Copies everything read from `reader` (a pipe from the hosted process) into `sink`, on its own thread.
-/// `done` is signalled when the pipe is closed, which happens when the last process holding it exits.
-/// Two pumps may share a sink: that is how the output and the errors end up in one file.
+/// Copies everything read from `reader` (a pipe from the hosted process) into `sink`, on its own thread. `done` is signalled when the pipe is closed, which happens when the last process holding it exits. Two pumps may share a sink: that is how the output and the errors end up in one file.
 pub fn pump<R: Read + Send + 'static>(mut reader: R, sink: Arc<Mutex<Sink>>, done: Sender<()>) {
     std::thread::spawn(move || {
         let mut buffer = [0u8; 16 * 1024];
@@ -189,8 +187,7 @@ impl Sink {
         }
     }
 
-    /// `<id>.out.log` becomes `<id>.0.out.log`, which becomes `<id>.1.out.log`... up to `keep` files.
-    /// With no file to keep, the log simply starts again.
+    /// `<id>.out.log` becomes `<id>.0.out.log`, which becomes `<id>.1.out.log`... up to `keep` files. With no file to keep, the log simply starts again.
     fn roll_numbered(&mut self, keep: u32) {
         self.file = None;
         let current = self.path("");
@@ -236,8 +233,7 @@ impl Sink {
         self.prune();
     }
 
-    /// Time based modes with `<keepFiles>`: deletes the oldest dated files of this log.
-    /// roll-by-time keeps that many files in all, roll-by-size-time that many besides the current one.
+    /// Time based modes with `<keepFiles>`: deletes the oldest dated files of this log. roll-by-time keeps that many files in all, roll-by-size-time that many besides the current one.
     fn prune(&self) {
         let Some(keep) = self.options.keep_files else {
             return;
