@@ -1,6 +1,8 @@
-//! Administrator rights: a command started without them relaunches itself behind a UAC prompt and passes on the output and the exit code of the elevated run.
+//! Administrator rights: a command started without them relaunches itself behind a UAC prompt
+//! and passes on the output and the exit code of the elevated run.
 //!
-//! The elevated process is started with `--elevated <stdin> <stdout> <stderr>` in front of the original arguments. Each of the three is the name of a pipe to use in place of that stream, or `-`.
+//! The elevated process is started with `--elevated <stdin> <stdout> <stderr>` in front of the original
+//! arguments. Each of the three is the name of a pipe to use in place of that stream, or `-`.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -55,7 +57,9 @@ pub fn attach(stdin: &str, stdout: &str, stderr: &str) {
     }
 }
 
-/// Who may open the pipes: this user, the administrators (the elevated process may run as another account) and the system. The default of Windows lets everyone read a pipe, and one of them carries the password of the service account.
+/// Who may open the pipes: this user, the administrators (the elevated process may run as another
+/// account) and the system. The default of Windows lets everyone read a pipe, and one of them
+/// carries the password of the service account.
 struct PipeSecurity(*mut core::ffi::c_void);
 
 impl PipeSecurity {
@@ -129,7 +133,8 @@ fn connect(pipe: usize) -> Option<File> {
     connected.then(|| unsafe { File::from_raw_handle(pipe as _) })
 }
 
-/// Runs this executable again as administrator with the same arguments (UAC prompt), forwards its output, and returns its exit code. `input` is what the elevated process reads from its standard input.
+/// Runs this executable again as administrator with the same arguments (UAC prompt), forwards its output,
+/// and returns its exit code. `input` is what the elevated process reads from its standard input.
 pub fn relaunch(arguments: &[String], input: Option<String>) -> Result<i32> {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
     let tag = format!("winsv-{}-{nanos:08x}", unsafe { GetCurrentProcessId() });

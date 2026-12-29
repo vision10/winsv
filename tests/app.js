@@ -1,5 +1,7 @@
 'use strict';
-// The process hosted by tests/behaviour.js. It refuses to stop on Ctrl+C, starts a child that does the same and, with DETACH set, one more that is detached; it can restart its own service, write a lot of output, end by itself, and hang.
+// The process hosted by tests/behaviour.js. It refuses to stop on Ctrl+C, starts a child that does the same
+// and, with DETACH set, one more that is detached; it can restart its own service, write a lot of output, end
+// by itself, and hang.
 const http = require('http');
 const { spawn, execFile } = require('child_process');
 

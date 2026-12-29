@@ -62,7 +62,8 @@ pub struct Account {
     pub password: Option<String>,
     /// `dialog` or `console`: how to ask for what is missing.
     pub prompt: Option<String>,
-    /// `<allowservicelogon>false</allowservicelogon>`: the account is not given the right to log on as a service at install time (it has it already, or a policy manages it).
+    /// `<allowservicelogon>false</allowservicelogon>`: the account is not given the right to log on
+    /// as a service at install time (it has it already, or a policy manages it).
     pub allow_service_logon: bool,
 }
 
@@ -147,7 +148,8 @@ pub struct Config {
 }
 
 impl Config {
-    /// Reads the file. Variables it defines (`<env>`, BASE, SERVICE_ID...) are set in the environment of this process, so that later values can refer to them and the hosted process inherits them.
+    /// Reads the file. Variables it defines (`<env>`, BASE, SERVICE_ID...) are set in the environment
+    /// of this process, so that later values can refer to them and the hosted process inherits them.
     pub fn load(path: &Path) -> Result<Config> {
         let bytes = std::fs::read(path)
             .map_err(|e| Error::config(format!("Unable to read {}: {e}", path.display())))?;

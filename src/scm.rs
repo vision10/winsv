@@ -227,7 +227,8 @@ fn enable_shutdown_privilege() {
     }
 }
 
-/// Removes the service. A running service is stopped first, unless `no_stop` asks to leave it: Windows then removes it when it stops by itself.
+/// Removes the service. A running service is stopped first, unless `no_stop` asks to leave it:
+/// Windows then removes it when it stops by itself.
 pub fn uninstall(config: &Config, no_stop: bool, force: bool) -> Result<()> {
     let scm = manager(SC_MANAGER_CONNECT)?;
     let access = DELETE | SERVICE_QUERY_STATUS | if no_stop { 0 } else { SERVICE_STOP | SERVICE_ENUMERATE_DEPENDENTS };
@@ -326,7 +327,8 @@ fn start_service(service: &Handle, wait: bool) -> Result<bool> {
 }
 
 fn stop_service(service: &Handle, wait: bool) -> Result<bool> {
-    // A service that is still starting takes no request (error 1052 or 1061): it is asked again until it does, for a minute. One that is already stopping only has to be waited for.
+    // A service that is still starting takes no request (error 1052 or 1061): it is asked again until it does,
+    // for a minute. One that is already stopping only has to be waited for.
     let patience = Instant::now() + Duration::from_secs(60);
     loop {
         let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
@@ -414,7 +416,8 @@ pub fn restart(config: &Config, force: bool) -> Result<()> {
     Ok(())
 }
 
-/// Checks that this process may stop and start the service, which is all `restart!` needs: an account that was given these rights on the service can restart it without being an administrator.
+/// Checks that this process may stop and start the service, which is all `restart!` needs:
+/// an account that was given these rights on the service can restart it without being an administrator.
 pub fn check_restart_access(config: &Config) -> Result<()> {
     let scm = manager(SC_MANAGER_CONNECT)?;
     open(&scm, &config.id, SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS | SERVICE_ENUMERATE_DEPENDENTS).map(|_| ())

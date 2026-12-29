@@ -35,7 +35,8 @@ pub fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
 pub struct Error {
     pub code: i32,
     pub message: String,
-    /// Windows refused the call for lack of rights: the command may succeed as administrator. Not set when 5 is only the exit code a service or its program reported.
+    /// Windows refused the call for lack of rights: the command may succeed as administrator.
+    /// Not set when 5 is only the exit code a service or its program reported.
     pub denied: bool,
 }
 
@@ -66,7 +67,8 @@ pub fn os_message(code: u32) -> String {
     std::io::Error::from_raw_os_error(code as i32).to_string()
 }
 
-/// Prints a line on standard output. Never panics: the output may be closed or missing (a process started by the service has no usable handles).
+/// Prints a line on standard output. Never panics: the output may be closed or missing
+/// (a process started by the service has no usable handles).
 pub fn out(text: &str) {
     let mut stream = std::io::stdout();
     let _ = writeln!(stream, "{text}");
@@ -105,7 +107,8 @@ pub fn quote_arg(arg: &str) -> String {
     quoted
 }
 
-/// Replaces `%NAME%` with the value of the environment variable, like ExpandEnvironmentStrings: unknown names are left as they are.
+/// Replaces `%NAME%` with the value of the environment variable, like ExpandEnvironmentStrings:
+/// unknown names are left as they are.
 pub fn expand_env(input: &str) -> String {
     let mut result = String::with_capacity(input.len());
     let mut rest = input;
@@ -157,7 +160,8 @@ pub fn from_ticks(ticks: u64) -> SYSTEMTIME {
 pub const TICKS_PER_SECOND: u64 = 10_000_000;
 pub const TICKS_PER_DAY: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 
-/// Formats a date with the subset of the .NET custom format strings used in log file names: `yyyy yy MM M dd d HH H mm m ss s fff`, quoted literals, anything else as is.
+/// Formats a date with the subset of the .NET custom format strings used in log file names:
+/// `yyyy yy MM M dd d HH H mm m ss s fff`, quoted literals, anything else as is.
 pub fn format_date(pattern: &str, time: &SYSTEMTIME) -> String {
     let chars: Vec<char> = pattern.chars().collect();
     let mut result = String::new();
